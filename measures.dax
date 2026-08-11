@@ -1,0 +1,53 @@
+-- ============================================================
+-- Big Tech Financial Ratios
+-- Data source: Financial Modeling Prep API (stable endpoints)
+-- Tickers: GOOGL, META, AMZN, TSLA
+-- ============================================================
+
+-- Same ingestion pattern as the Financial Health Screening Funnel:
+-- Power BI's Web connector pulls JSON directly from FMP into
+-- Power Query, combined via Append Queries into two tables.
+
+-- Endpoints used (one call per ticker, both statement types):
+-- https://financialmodelingprep.com/stable/income-statement?symbol={TICKER}&apikey={KEY}
+-- https://financialmodelingprep.com/stable/balance-sheet-statement?symbol={TICKER}&apikey={KEY}
+
+-- Combined via Power Query "Append Queries as New" into:
+--   IncomeStatement_ALL  (4 tickers appended)
+--   BalanceSheet_ALL     (4 tickers appended)
+-- Related on [symbol] as many-to-many, same as the funnel project.
+-- The fact that the exact same DAX and Power Query pattern drops
+-- into a new set of tickers with zero changes is the point —
+-- it's a reusable pipeline, not a one-off script.
+
+
+-- ----------------------------------------------------------------
+-- Ratio measures
+-- Fiscal-year-aware: each pulls the latest fiscal year available
+-- per ticker via ALLEXCEPT, same pattern used in the Investment
+-- Portfolio Tracker and the Financial Health Screening Funnel.
+-- ----------------------------------------------------------------
+
+Current Ratio = 
+VAR LatestDate = CALCULATE(MAX(BalanceSheet_ALL[date]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]))
+VAR CA = CALCULATE(SUM(BalanceSheet_ALL[totalCurrentAssets]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] = LatestDate)
+VAR CL = CALCULATE(SUM(BalanceSheet_ALL[totalCurrentLiabilities]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] = LatestDate)
+RETURN DIVIDE(CA, CL)
+
+Debt to Equity = 
+VAR LatestDate = CALCULATE(MAX(BalanceSheet_ALL[date]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]))
+VAR Debt = CALCULATE(SUM(BalanceSheet_ALL[totalDebt]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] = LatestDate)
+VAR Equity = CALCULATE(SUM(BalanceSheet_ALL[totalEquity]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] = LatestDate)
+RETURN DIVIDE(Debt, Equity)
+
+Operating Margin = 
+VAR LatestDate = CALCULATE(MAX(IncomeStatement_ALL[date]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]))
+VAR OpInc = CALCULATE(SUM(IncomeStatement_ALL[operatingIncome]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]), IncomeStatement_ALL[date] = LatestDate)
+VAR Rev = CALCULATE(SUM(IncomeStatement_ALL[revenue]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]), IncomeStatement_ALL[date] = LatestDate)
+RETURN DIVIDE(OpInc, Rev)
+
+Interest Coverage = 
+VAR LatestDate = CALCULATE(MAX(IncomeStatement_ALL[date]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]))
+VAR Ebit = CALCULATE(SUM(IncomeStatement_ALL[ebit]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]), IncomeStatement_ALL[date] = LatestDate)
+VAR IntExp = CALCULATE(SUM(IncomeStatement_ALL[interestExpense]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]), IncomeStatement_ALL[date] = LatestDate)
+RETURN DIVIDE(Ebit, IntExp)
