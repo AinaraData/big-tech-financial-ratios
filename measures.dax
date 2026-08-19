@@ -1,53 +1,110 @@
 -- ============================================================
 -- Big Tech Financial Ratios
 -- Data source: Financial Modeling Prep API (stable endpoints)
--- Tickers: GOOGL, META, AMZN, TSLA
+-- Tickers: AMZN, GOOGL, META, TSLA
 -- ============================================================
 
--- Same ingestion pattern as the Financial Health Screening Funnel:
--- Power BI's Web connector pulls JSON directly from FMP into
--- Power Query, combined via Append Queries into two tables.
+-- Data ingestion: Power BI's native Web connector pulls JSON
+-- directly from the FMP API into Power Query, one call per
+-- ticker per statement type (8 calls total).
 
--- Endpoints used (one call per ticker, both statement types):
+-- Endpoints used:
 -- https://financialmodelingprep.com/stable/income-statement?symbol={TICKER}&apikey={KEY}
 -- https://financialmodelingprep.com/stable/balance-sheet-statement?symbol={TICKER}&apikey={KEY}
 
--- Combined via Power Query "Append Queries as New" into:
---   IncomeStatement_ALL  (4 tickers appended)
---   BalanceSheet_ALL     (4 tickers appended)
--- Related on [symbol] as many-to-many, same as the funnel project.
--- The fact that the exact same DAX and Power Query pattern drops
--- into a new set of tickers with zero changes is the point —
--- it's a reusable pipeline, not a one-off script.
+-- Combined into two tables via Power Query "Table.Combine"
+-- (the Power Query equivalent of a SQL UNION ALL):
+--   IncomeStatement_ALL   (4 tickers appended)
+--   BalanceSheet_ALL      (4 tickers appended)
+-- Related on [symbol] as many-to-many, since both tables carry
+-- multiple fiscal years per ticker, so a single visual can pull
+-- ratios computed from both statements simultaneously.
 
 
 -- ----------------------------------------------------------------
 -- Ratio measures
--- Fiscal-year-aware: each pulls the latest fiscal year available
--- per ticker via ALLEXCEPT, same pattern used in the Investment
--- Portfolio Tracker and the Financial Health Screening Funnel.
+-- Each pulls the latest fiscal year available per ticker via
+-- ALLEXCEPT, so every ticker is evaluated at its own most recent
+-- reported period rather than assuming a shared calendar year.
 -- ----------------------------------------------------------------
 
-Current Ratio = 
+Current Ratio =
 VAR LatestDate = CALCULATE(MAX(BalanceSheet_ALL[date]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]))
 VAR CA = CALCULATE(SUM(BalanceSheet_ALL[totalCurrentAssets]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] = LatestDate)
 VAR CL = CALCULATE(SUM(BalanceSheet_ALL[totalCurrentLiabilities]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] = LatestDate)
 RETURN DIVIDE(CA, CL)
 
-Debt to Equity = 
+Debt to Equity =
 VAR LatestDate = CALCULATE(MAX(BalanceSheet_ALL[date]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]))
 VAR Debt = CALCULATE(SUM(BalanceSheet_ALL[totalDebt]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] = LatestDate)
 VAR Equity = CALCULATE(SUM(BalanceSheet_ALL[totalEquity]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] = LatestDate)
 RETURN DIVIDE(Debt, Equity)
 
-Operating Margin = 
+Operating Margin =
 VAR LatestDate = CALCULATE(MAX(IncomeStatement_ALL[date]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]))
 VAR OpInc = CALCULATE(SUM(IncomeStatement_ALL[operatingIncome]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]), IncomeStatement_ALL[date] = LatestDate)
 VAR Rev = CALCULATE(SUM(IncomeStatement_ALL[revenue]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]), IncomeStatement_ALL[date] = LatestDate)
 RETURN DIVIDE(OpInc, Rev)
 
-Interest Coverage = 
+Interest Coverage =
 VAR LatestDate = CALCULATE(MAX(IncomeStatement_ALL[date]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]))
 VAR Ebit = CALCULATE(SUM(IncomeStatement_ALL[ebit]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]), IncomeStatement_ALL[date] = LatestDate)
 VAR IntExp = CALCULATE(SUM(IncomeStatement_ALL[interestExpense]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]), IncomeStatement_ALL[date] = LatestDate)
 RETURN DIVIDE(Ebit, IntExp)
+
+Total Assets =
+VAR LatestDate = CALCULATE(MAX(BalanceSheet_ALL[date]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]))
+RETURN CALCULATE(SUM(BalanceSheet_ALL[totalAssets]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] = LatestDate)
+
+
+-- ----------------------------------------------------------------
+-- Prior-year counterparts
+-- Same pattern as above, but pinned to the reported period just
+-- before the latest one per ticker. Feeds the year-over-year
+-- delta badges on the table, bar chart, and scatter.
+-- ----------------------------------------------------------------
+
+Current Ratio (Prior Year) =
+VAR LatestDate = CALCULATE(MAX(BalanceSheet_ALL[date]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]))
+VAR PriorDate = CALCULATE(MAX(BalanceSheet_ALL[date]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] < LatestDate)
+VAR CA = CALCULATE(SUM(BalanceSheet_ALL[totalCurrentAssets]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] = PriorDate)
+VAR CL = CALCULATE(SUM(BalanceSheet_ALL[totalCurrentLiabilities]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] = PriorDate)
+RETURN DIVIDE(CA, CL)
+
+Debt to Equity (Prior Year) =
+VAR LatestDate = CALCULATE(MAX(BalanceSheet_ALL[date]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]))
+VAR PriorDate = CALCULATE(MAX(BalanceSheet_ALL[date]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] < LatestDate)
+VAR Debt = CALCULATE(SUM(BalanceSheet_ALL[totalDebt]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] = PriorDate)
+VAR Equity = CALCULATE(SUM(BalanceSheet_ALL[totalEquity]), ALLEXCEPT(BalanceSheet_ALL, BalanceSheet_ALL[symbol]), BalanceSheet_ALL[date] = PriorDate)
+RETURN DIVIDE(Debt, Equity)
+
+Operating Margin (Prior Year) =
+VAR LatestDate = CALCULATE(MAX(IncomeStatement_ALL[date]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]))
+VAR PriorDate = CALCULATE(MAX(IncomeStatement_ALL[date]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]), IncomeStatement_ALL[date] < LatestDate)
+VAR OpInc = CALCULATE(SUM(IncomeStatement_ALL[operatingIncome]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]), IncomeStatement_ALL[date] = PriorDate)
+VAR Rev = CALCULATE(SUM(IncomeStatement_ALL[revenue]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]), IncomeStatement_ALL[date] = PriorDate)
+RETURN DIVIDE(OpInc, Rev)
+
+Interest Coverage (Prior Year) =
+VAR LatestDate = CALCULATE(MAX(IncomeStatement_ALL[date]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]))
+VAR PriorDate = CALCULATE(MAX(IncomeStatement_ALL[date]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]), IncomeStatement_ALL[date] < LatestDate)
+VAR Ebit = CALCULATE(SUM(IncomeStatement_ALL[ebit]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]), IncomeStatement_ALL[date] = PriorDate)
+VAR IntExp = CALCULATE(SUM(IncomeStatement_ALL[interestExpense]), ALLEXCEPT(IncomeStatement_ALL, IncomeStatement_ALL[symbol]), IncomeStatement_ALL[date] = PriorDate)
+RETURN DIVIDE(Ebit, IntExp)
+
+
+-- ----------------------------------------------------------------
+-- Revenue forecast logic (page 2)
+-- Not a separate stored measure -- this is the core math embedded
+-- inside the page-2 SVG measure, extracted here for documentation.
+-- Historical CAGR over the ticker's full reported range, then three
+-- illustrative scenarios projected 3 years forward. Explicitly
+-- labeled in the dashboard as a simple extrapolation, not a real
+-- analyst forecast.
+-- ----------------------------------------------------------------
+
+-- CAGR = (RevenueLatestYear / RevenueFirstYear) ^ (1 / YearsSpan) - 1
+-- Base scenario rate  = CAGR
+-- Bull scenario rate  = CAGR + 5pp
+-- Bear scenario rate  = MAX(CAGR - 5pp, -30%)   -- floor to avoid an unrealistic collapse
+-- ForecastYearN = RevenueLatestYear * (1 + ScenarioRate) ^ N   for N = 1, 2, 3
